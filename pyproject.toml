@@ -1,0 +1,24 @@
+[project]
+name = "fastapi-firstproject"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "aiosqlite>=0.22.1",
+    "fastapi>=0.168.1",
+    "fastapi-users[sqlalchemy]>=15.0.5",
+    "imagekitio>=5.13.0",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+fastapi-firstproject = "fastapi_firstproject:main"
+
+[build-system]
+requires = ["uv_build>=0.13.16,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+package = false
