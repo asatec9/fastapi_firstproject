@@ -1,71 +1,77 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, File, UploadFile, Form, Depends
 from app.schemas import PostCreate,PostResponse
-
-app = FastAPI()
-
-text_posts = {
-    1: {
-        "title": "Welcome to My Blog",
-        "content": "This is my first post. I'm excited to start sharing my thoughts and experiences!",
-    },
-    2: {
-        "title": "Learning Python",
-        "content": "Today I learned about dictionaries, lists, and functions in Python. Practice makes perfect!",
-    },
-    3: {
-        "title": "My Daily Routine",
-        "content": "I usually start my day with a cup of coffee, check my tasks, and focus on learning something new.",
-    },
-    4: {
-        "title": "Technology Is the Future",
-        "content": "Technology is changing the world every day. Artificial intelligence and automation are becoming increasingly important.",
-    },
-    5: {
-        "title": "A Productive Weekend",
-        "content": "This weekend I decided to spend more time coding, reading books, and working on personal projects.",
-    },
-    6: {
-        "title": "Why I Love Programming",
-        "content": "Programming allows me to solve problems, build useful applications, and turn creative ideas into reality.",
-    },
-    7: {
-        "title": "Exploring Backend Development",
-        "content": "Backend development is fascinating because it involves APIs, databases, authentication, and server-side logic.",
-    },
-    8: {
-        "title": "The Importance of Consistency",
-        "content": "You don't have to make huge progress every day. Small improvements over time can lead to amazing results.",
-    },
-    9: {
-        "title": "My Favorite Books",
-        "content": "Reading books is a great way to explore different perspectives, improve vocabulary, and develop creativity.",
-    },
-    10: {
-        "title": "Building My First API",
-        "content": "I'm currently learning how to build APIs with Python. My goal is to understand how applications communicate with servers.",
-    },
-}
+from app.db import Post, create_db_and_tables, get_async_session
+from sqlalchemy.ext.asyncio import AsyncSession
+from contextlib import asynccontextmanager
+from sqlalchemy import select
+from app.images import imageKit
+import shutil
+import os
+import uuid
+import tempfile
 
 
-@app.get("/posts")
-def get_all_posts(limit: int = None):
-    if limit:
-        return list(text_posts.values())[:limit]
-    return text_posts
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await create_db_and_tables()
+    yield
+
+app = FastAPI(lifespan=lifespan)
+
+@app.post("/upload")
+async def upload_file(
+    file: UploadFile = File(...),
+    caption: str = Form(""),
+    session: AsyncSession = Depends(get_async_session)
+):
+    temp_file_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(file.filename)[1]) as temp_file:
+            temp_file_path = temp_file.name
+            shutil.copyfileobj(file.file, temp_file)
+        upload_result = imageKit.files.upload(
+            file = open(temp_file_path, "rb"),
+            file_name = file.filename,
+            use_unique_file_name=True,
+            tags=["backend-upload"]
+        )
+        post = Post(
+            caption = caption,
+            url = upload_result.url,
+            file_type = "video" if file.content_type.startswith("video/") else "image",
+            file_name = upload_result.name
+        )
+        session.add(post)
+        await session.commit()
+        await session.refresh(post)
+        return post
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if temp_file_path and os.path.exists(temp_file_path):
+            os.unlink(temp_file_path)
+        file.file.close()
 
 
-@app.get("/posts/{id}")
-def get_post(id: int) -> list[PostResponse]:
-    if id not in text_posts:
-        raise HTTPException(status_code=404, detail="Post not found")
-    return text_posts.get(id)
+@app.get("/feed")
+async def get_feed(
+    session: AsyncSession = Depends(get_async_session)
+):
+    result = await session.execute(select(Post).order_by(Post.created_at.desc()))
+    posts = [row[0] for row in result.all()]
 
+    post_data = []
 
-@app.post("/posts")
-def create_post(post: PostCreate) -> PostResponse:
-    new_post = {
-        "title": post.title,
-        "content": post.content,
-    }
-    text_posts[max(text_posts.keys()) + 1] = new_post
-    return new_post
+    for post in posts:
+        post_data.append(
+            {
+                "id": str(post.id),
+                "caption": post.caption,
+                "url": post.url,
+                "file_type": post.file_type,
+                "file_name": post.file_name,
+                "created_at": post.created_at.isoformat()
+            }
+        )
+    return {"posts": post_data}
